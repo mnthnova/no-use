@@ -1,55 +1,76 @@
-
 function protectImages(baseContent, currentContent) {
-        const baseImgs = Array.from(baseContent.querySelectorAll('img'));
-        const currImgs = Array.from(currentContent.querySelectorAll('img'));
-        const imageMap = new Map();
+        // Target the entire <p class="plantuml"> wrapper AND any standalone <img> tags
+        const selector = 'p.plantuml, div.plantuml, img';
+        const getTopLevelMedia = (root) => {
+            const all = Array.from(root.querySelectorAll(selector));
+            return all.filter(el => !all.some(parent => parent !== el && parent.contains(el)));
+        };
 
-        const getImgSignature = (img) => {
-            const alt = (img.getAttribute('alt') || '').trim();
+        const baseMedia = getTopLevelMedia(baseContent);
+        const currMedia = getTopLevelMedia(currentContent);
+        const mediaMap = new Map();
+
+        const getSignature = (el) => {
+            const img = el.tagName === 'IMG' ? el : el.querySelector('img');
+            const alt = img ? (img.getAttribute('alt') || '') : (el.textContent || '');
+
+            // 1. PlantUML diagram: fingerprint the normalized @startuml source code
             if (alt.includes('@startuml')) {
-                return 'UML:' + alt.replace(/\s+/g, ' ');
+                return 'UML:' + alt.replace(/\s+/g, ' ').trim();
             }
-            const srcFile = (img.getAttribute('src') || '').split('/').pop();
+
+            // 2. Normal image (e.g., _images/m.png): fingerprint by filename only
+            const srcFile = img ? (img.getAttribute('src') || '').split('/').pop() : '';
             return 'IMG:' + srcFile;
         };
 
-        const baseSignatures = new Set(baseImgs.map(getImgSignature));
-        const currSignatures = new Set(currImgs.map(getImgSignature));
+        const makeHash = (str) => {
+            let h = 0;
+            for (let i = 0; i < str.length; i++) {
+                h = ((h << 5) - h) + str.charCodeAt(i);
+                h |= 0;
+            }
+            return Math.abs(h).toString(36);
+        };
 
-        baseImgs.forEach((img, idx) => {
-            const sig = getImgSignature(img);
+        const baseSignatures = new Set(baseMedia.map(getSignature));
+        const currSignatures = new Set(currMedia.map(getSignature));
+
+        // Replace each diagram/image element with a single alphanumeric word token
+        baseMedia.forEach((el, idx) => {
+            const sig = getSignature(el);
             const isChanged = !currSignatures.has(sig);
             const token = isChanged
-                ? `__DIFFIMG_OLD_${idx}__`
-                : `__DIFFIMG_SAME_${btoa(unescape(encodeURIComponent(sig))).replace(/[^a-zA-Z0-9]/g, '').slice(0, 16)}__`;
-            imageMap.set(token, { html: img.outerHTML, status: isChanged ? 'deleted' : 'same' });
-            img.replaceWith(document.createTextNode(token));
+                ? `VDMEDIAOLD${idx}END`
+                : `VDMEDIASAME${makeHash(sig)}END`;
+            mediaMap.set(token, { html: el.outerHTML, status: isChanged ? 'deleted' : 'same' });
+            el.replaceWith(document.createTextNode(` ${token} `));
         });
 
-        currImgs.forEach((img, idx) => {
-            const sig = getImgSignature(img);
+        currMedia.forEach((el, idx) => {
+            const sig = getSignature(el);
             const isChanged = !baseSignatures.has(sig);
             const token = isChanged
-                ? `__DIFFIMG_NEW_${idx}__`
-                : `__DIFFIMG_SAME_${btoa(unescape(encodeURIComponent(sig))).replace(/[^a-zA-Z0-9]/g, '').slice(0, 16)}__`;
-            imageMap.set(token, { html: img.outerHTML, status: isChanged ? 'added' : 'same' });
-            img.replaceWith(document.createTextNode(token));
+                ? `VDMEDIANEW${idx}END`
+                : `VDMEDIASAME${makeHash(sig)}END`;
+            mediaMap.set(token, { html: el.outerHTML, status: isChanged ? 'added' : 'same' });
+            el.replaceWith(document.createTextNode(` ${token} `));
         });
 
-        return imageMap;
+        return mediaMap;
     }
 
-    function restoreImages(htmlString, imageMap) {
-        return htmlString.replace(/__DIFFIMG_(?:OLD|NEW|SAME)_[a-zA-Z0-9]+__/g, (match) => {
-            const entry = imageMap.get(match);
+    function restoreImages(htmlString, mediaMap) {
+        return htmlString.replace(/VDMEDIA(?:OLD|NEW|SAME)[a-zA-Z0-9]+END/g, (match) => {
+            const entry = mediaMap.get(match);
             if (!entry) return '';
 
             if (entry.status === 'same') {
                 return entry.html;
             } else if (entry.status === 'deleted') {
-                return `<del class="diff-img-deleted" style="display:inline-block; border:3px solid #b31d28; background:#ffdce0; padding:6px; border-radius:6px; opacity:0.85;">${entry.html}</del>`;
+                return `<del class="diff-img-deleted" style="display:inline-block; border:3px solid #b31d28; background:#ffdce0; padding:6px; border-radius:6px; opacity:0.85; margin:6px 0;">${entry.html}</del>`;
             } else {
-                return `<ins class="diff-img-added" style="display:inline-block; border:3px solid #155724; background:#d4fcbc; padding:6px; border-radius:6px;">${entry.html}</ins>`;
+                return `<ins class="diff-img-added" style="display:inline-block; border:3px solid #155724; background:#d4fcbc; padding:6px; border-radius:6px; margin:6px 0;">${entry.html}</ins>`;
             }
         });
     }
